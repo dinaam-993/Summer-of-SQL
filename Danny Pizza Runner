@@ -1,0 +1,433 @@
+-- A. Pizza Metrics
+select *
+FROM TIL_PLAYGROUND.CS2_PIZZA_RUNNER.CUSTOMER_ORDERS;
+select *
+FROM TIL_PLAYGROUND.CS2_PIZZA_RUNNER.RUNNERS;
+select *
+FROM TIL_PLAYGROUND.CS2_PIZZA_RUNNER.RUNNER_ORDERS;
+
+-- How many pizzas were ordered?
+select COUNT(*) as no_pizzas
+FROM CUSTOMER_ORDERS;
+
+-- How many unique customer orders were made?
+select count(distinct(order_id)) as no_orders
+from CUSTOMER_ORDERS;
+
+-- How many successful orders were delivered by each runner?
+select runner_id, count(*) as successful_orders
+from runner_orders
+where cancellation not ilike '%cancel%'
+or cancellation is NULL
+group by runner_id
+order by runner_id;
+
+
+-- How many of each type of pizza was delivered?
+with delivered as (select ORDER_ID
+from runner_orders
+where cancellation not ilike '%cancel%'
+or cancellation is NULL) 
+select pn.pizza_name, count(*) as no_pizzas
+from delivered d
+inner join customer_orders as c on c.order_id = d.order_id
+inner join pizza_names as pn on pn.pizza_id = c.pizza_id
+group by pn.pizza_name;
+
+
+-- How many Vegetarian and Meatlovers were ordered by each customer?
+with step_1 as (select customer_id,pizza_name
+from customer_orders c
+join pizza_names p
+on c.pizza_id = p.pizza_id)
+select customer_id, pizza_name, count (*) as order_no
+from step_1
+group by customer_id, pizza_name;
+
+-- What was the maximum number of pizzas delivered in a single order?
+with pizzas_ as (
+select order_id, count(*) as no_pizzas
+from  CUSTOMER_ORDERS 
+group by order_id),
+delivered_ as (
+select p.order_id,no_pizzas
+from pizzas_ p
+join runner_orders r
+on p.order_id = r.order_id
+where  cancellation not ILIKE '%cancel%'
+or cancellation is NULL)
+select max(no_pizzas) as max_pizzas_ordered
+from delivered_
+;
+
+-- For each customer, how many delivered pizzas had at least 1 change and how many had no changes?
+with delivered as (
+select order_id
+from runner_orders
+where cancellation not ILIKE '%cancel%'
+or cancellation is NULL
+),
+changes as (select customer_id, order_id, 
+pizza_id, exclusions, extras,
+CASE 
+WHEN exclusions='' THEN 0
+WHEN exclusions='null' THEN 0
+WHEN exclusions IS NULL THEN 0
+ELSE 1
+END as exclusions_flag, 
+CASE
+WHEN extras = '' THEN 0
+WHEN extras = 'null' THEN 0
+WHEN extras is null THEN 0
+ELSE 1 END as extras_flag,
+from customer_orders c),
+flags as 
+(SELECT c.customer_id, c.order_id, c.exclusions_flag + c.extras_flag as changes_made
+FROM changes c
+INNER JOIN delivered d ON c.order_id = d.order_id
+)
+select customer_id, sum(
+case when changes_made = 0 then 1 else 0 end
+) as pizza_without_changes
+from flags 
+group by customer_id
+;
+
+-- How many pizzas were delivered that had both exclusions and extras? come back to this onesd
+WITH delivered AS (
+SELECT order_id
+FROM runner_orders
+WHERE cancellation NOT ILIKE '%cancel%'
+OR cancellation IS NULL
+), change_t AS
+(SELECT 
+customer_id, 
+order_id, 
+pizza_id, 
+exclusions, 
+extras,
+CASE 
+WHEN exclusions='' THEN 0
+WHEN exclusions='null' THEN 0
+WHEN exclusions IS NULL THEN 0
+ELSE 1
+END as exclusions_flag, 
+CASE
+WHEN extras = '' THEN 0
+WHEN extras = 'null' THEN 0
+WHEN extras is null THEN 0
+ELSE 1 END AS extras_flag
+FROM customer_orders c),
+change_x AS (SELECT 
+ch.customer_id, 
+ch.order_id, ch.exclusions_flag, ch.extras_flag,
+IFF(ch.exclusions_flag + ch.extras_flag = 2,1,0) AS change_flag
+FROM change_t ch),
+join_table AS (
+SELECT x.order_id, change_flag
+FROM change_x x
+JOIN delivered d
+ON x.order_id = d.order_id)
+SELECT sum(change_flag) AS excluded_and_extras
+FROM join_table;
+
+-- What was the total volume of pizzas ordered for each hour of the day?
+SELECT
+to_varchar(date_trunc('hour', order_time),'HH24:MI') AS hour_time, 
+count(*) AS volume_pizzas
+FROM customer_orders
+GROUP BY hour_time;
+
+-- What was the volume of orders for each day of the week?
+SELECT
+dayname(order_time) AS day_week, count(*) AS vol_pizza
+FROM customer_orders
+GROUP BY day_week;
+
+
+  --B RUNNER AND CUSTOMER EXPERIENCE--
+--How many runners signed up for each 1 week period? (i.e. week starts 2021-01-01)--
+WITH TABLE_A AS
+(SELECT runner_id, FLOOR( DATEDIFF('day', '2021-01-01', registration_date) / 7 ) +1 AS week_number
+FROM runners)
+SELECT week_number, COUNT(DISTINCT runner_id) AS Total_runners
+FROM TABLE_A
+GROUP BY week_number
+;
+
+--What was the average time in minutes it took for each runner to arrive at the Pizza Runner HQ to pickup the order?--
+WITH TABLE_A AS(
+SELECT R.RUNNER_ID, R.ORDER_ID, TO_TIMESTAMP(R.PICKUP_TIME, 'YYYY-MM-DD HH24:MI:SS') AS PICKUP_TIME, c.ORDER_TIME
+FROM RUNNER_ORDERS R
+JOIN CUSTOMER_ORDERS C
+ON R.ORDER_ID = C.ORDER_ID
+WHERE PICKUP_TIME != 'null'
+GROUP BY R.ORDER_ID, C.ORDER_ID, R.RUNNER_ID, R.PICKUP_TIME, C.ORDER_TIME
+),
+TABLE_B AS(
+SELECT DATEDIFF('minute',ORDER_TIME, PICKUP_TIME) AS TIME_DIFF, ORDER_ID, RUNNER_ID
+FROM TABLE_A)
+SELECT RUNNER_ID, ROUND(AVG(TIME_DIFF),1) AS AVG_TIME
+FROM TABLE_B
+GROUP BY RUNNER_ID; 
+
+--Is there any relationship between the number of pizzas and how long the order takes to prepare?--
+--PART 1--
+WITH TABLE_A AS(
+SELECT C.ORDER_ID, COUNT(*) AS NUM_OF_PIZZAS, C.ORDER_TIME, TO_TIMESTAMP_NTZ(R.PICKUP_TIME, 'YYYY-MM-DD HH24:MI:SS') AS PICKUP_TIME
+FROM CUSTOMER_ORDERS C
+JOIN RUNNER_ORDERS R
+ON C.ORDER_ID = R.ORDER_ID
+WHERE PICKUP_TIME != 'null'
+GROUP BY C.ORDER_ID, ORDER_TIME, PICKUP_TIME)
+SELECT ORDER_ID, NUM_OF_PIZZAS, DATEDIFF('minute',ORDER_TIME, PICKUP_TIME) AS TIME_DIFF
+FROM TABLE_A;
+--PART 2, AVG TIME_DIFF BASED ON NUMBER OF PIZZAS ORDERED--
+WITH TABLE_A AS(
+SELECT C.ORDER_ID, COUNT(*) AS NUM_OF_PIZZAS, C.ORDER_TIME, TO_TIMESTAMP_NTZ(R.PICKUP_TIME, 'YYYY-MM-DD HH24:MI:SS') AS PICKUP_TIME
+FROM CUSTOMER_ORDERS C
+JOIN RUNNER_ORDERS R
+ON C.ORDER_ID = R.ORDER_ID
+WHERE PICKUP_TIME != 'null'
+GROUP BY C.ORDER_ID, ORDER_TIME, PICKUP_TIME), TABLE_X AS(
+SELECT ORDER_ID, NUM_OF_PIZZAS, DATEDIFF('minute',ORDER_TIME, PICKUP_TIME) AS TIME_DIFF
+FROM TABLE_A)
+SELECT NUM_OF_PIZZAS, ROUND(AVG(TIME_DIFF), 1) AS AVG_TIME_DIFF
+FROM TABLE_X
+GROUP BY NUM_OF_PIZZAS;
+
+-- What was the average distance travelled for each customer?--
+WITH TABLE_L AS (SELECT C.CUSTOMER_ID, R.ORDER_ID, TRIM(REPLACE(R.DISTANCE, 'km', ''))::FLOAT as DISTANCE
+FROM CUSTOMER_ORDERS C
+JOIN RUNNER_ORDERS R
+ON C.ORDER_ID = R.ORDER_ID
+WHERE DISTANCE != 'null'
+GROUP BY C.CUSTOMER_ID, R.ORDER_ID, DISTANCE)
+SELECT CUSTOMER_ID, AVG(DISTANCE) AS AVG_DISTANCE
+FROM TABLE_L
+GROUP BY CUSTOMER_ID;
+
+--What was the difference between the longest and shortest delivery times for all orders--
+WITH TX_ AS(
+SELECT ORDER_ID, LEFT(
+DURATION,2):: INT AS DURATION, TO_TIMESTAMP_NTZ(PICKUP_TIME,'YYYY-MM-DD HH24:MI:SS') AS PICKUP_TIME
+FROM RUNNER_ORDERS
+WHERE PICKUP_TIME != 'null')
+SELECT MAX(DURATION) - MIN(DURATION) AS DIFFERENCE_LONG_SHORT_DISTANCE
+FROM TX_; 
+
+--What was the average speed for each runner for each delivery and do you notice any trend for these values?--
+WITH TABLE_Q AS
+(SELECT ORDER_ID, RUNNER_ID, REPLACE(DISTANCE, 'km','')::FLOAT AS DISTANCE, LEFT(DURATION, 2)::INT / 60 AS HOURS
+FROM RUNNER_ORDERS
+WHERE PICKUP_TIME != 'null')
+SELECT ORDER_ID, RUNNER_ID, ROUND(DISTANCE/HOURS,1) AS SPEED_km_h, ROW_NUMBER() OVER(PARTITION BY RUNNER_ID ORDER BY ORDER_ID) AS RIDE_NUMBER
+FROM TABLE_Q
+ORDER BY RUNNER_ID, ORDER_ID;
+
+--What is the successful delivery percentage for each runner?--
+WITH TABLE_O AS(SELECT RUNNER_ID, COUNT(*) AS TOTAL_DELIVERY_ATTEMPTS
+FROM RUNNER_ORDERS
+GROUP BY RUNNER_ID),
+TABLE_E AS(
+SELECT R.RUNNER_ID, SUM(CASE WHEN R.DISTANCE = 'null' THEN 1 ELSE 0 END) AS NO_DELIVERY, L.TOTAL_DELIVERY_ATTEMPTS
+FROM RUNNER_ORDERS R
+JOIN TABLE_O L
+ON L.RUNNER_ID = R.RUNNER_ID
+GROUP BY R.RUNNER_ID, L.TOTAL_DELIVERY_ATTEMPTS)
+SELECT RUNNER_ID, ROUND((TOTAL_DELIVERY_ATTEMPTS-NO_DELIVERY) / TOTAL_DELIVERY_ATTEMPTS *100,0) AS SUCCESSFUL_DELIVERY
+FROM TABLE_E;
+
+SELECT RUNNER_ID, COUNT(*) AS TOTAL_DELIVERY_ATTEMPTS
+FROM RUNNER_ORDERS
+GROUP BY RUNNER_ID;
+
+SELECT RUNNER_ID, SUM(CASE WHEN DISTANCE = 'null' THEN 1 ELSE 0 END) AS NO_DELIVERY
+FROM RUNNER_ORDERS 
+GROUP BY RUNNER_ID; 
+
+-- C --
+--What are the standard ingredients for each pizza?--
+WITH SPLIT_TOPPINGS AS(
+SELECT PIZZA_ID, SPLIT(TOPPINGS, ',') AS TOPPINGS
+FROM PIZZA_RECIPES), 
+TOPPING_SPLIT AS(
+SELECT PIZZA_ID, TRIM(F.VALUE::STRING) ::INT AS TOPPING_ID
+FROM SPLIT_TOPPINGS, 
+LATERAL FLATTEN(INPUT => TOPPINGS) AS F)
+SELECT S.PIZZA_ID, P.TOPPING_NAME
+FROM TOPPING_SPLIT S
+JOIN PIZZA_TOPPINGS P
+ON S.TOPPING_ID = P.TOPPING_ID
+ORDER BY PIZZA_ID ASC;
+
+--What was the most commonly added extra?--
+WITH TABLE_A AS (SELECT ORDER_ID, EXTRAS, CUSTOMER_ID, PIZZA_ID
+FROM CUSTOMER_ORDERS),
+TABLE_C AS(
+SELECT CUSTOMER_ID, ORDER_ID, TRIM(F.VALUE::STRING)::INT AS EXTRAS
+FROM TABLE_A,
+LATERAL FLATTEN(INPUT=> SPLIT(EXTRAS, ',')) AS F
+WHERE EXTRAS != '' AND EXTRAS != 'null' AND TRIM(F.VALUE::STRING) != '')
+SELECT EXTRAS, TOPPING_NAME, COUNT(EXTRAS) AS FREQUENCY
+FROM TABLE_C C
+JOIN PIZZA_TOPPINGS P
+ON C.EXTRAS = P.TOPPING_ID
+GROUP BY EXTRAS, TOPPING_NAME
+ORDER BY FREQUENCY DESC, EXTRAS  ASC;
+
+--What was the most common exclusion?--
+WITH TABLE_CA AS(SELECT ORDER_ID, CUSTOMER_ID, PIZZA_ID, EXCLUSIONS
+FROM CUSTOMER_ORDERS), TABLE_EA AS
+(SELECT ORDER_ID, CUSTOMER_ID, PIZZA_ID, TRIM(E.VALUE::STRING)::INT AS EXCLUSIONS
+FROM TABLE_CA,
+LATERAL FLATTEN(INPUT=> SPLIT(EXCLUSIONS, ',')) AS E
+WHERE EXCLUSIONS != '' AND EXCLUSIONS != 'null' AND TRIM(E.VALUE::STRING) != '')
+SELECT EXCLUSIONS, TOPPING_NAME, COUNT(EXCLUSIONS) AS FREQUENCY
+FROM TABLE_EA T
+JOIN PIZZA_TOPPINGS P
+ON T.EXCLUSIONS = P.TOPPING_ID
+GROUP BY EXCLUSIONS, TOPPING_NAME
+ORDER BY FREQUENCY DESC, EXCLUSIONS ASC;
+
+--Generate an order item for each record --
+WITH TABLE_ROW_NUM AS (SELECT 
+ROW_NUMBER() OVER(
+ORDER BY ORDER_ID, CUSTOMER_ID, PIZZA_ID) AS ROW_ID, * 
+FROM CUSTOMER_ORDERS), 
+
+TABLE_EXCLUSIONS AS (SELECT * 
+FROM TABLE_ROW_NUM,
+LATERAL FLATTEN(INPUT=> SPLIT(EXCLUSIONS, ','), 
+OUTER => TRUE) AS E),
+
+TABLE_EXTRAS AS (SELECT *
+FROM TABLE_ROW_NUM,
+LATERAL FLATTEN(INPUT=> SPLIT(EXTRAS, ','), 
+OUTER => TRUE) AS EX),
+
+TABLE_EXCLUS AS (
+SELECT ROW_ID, ORDER_ID, CUSTOMER_ID, PIZZA_ID, 
+TRY_TO_NUMBER(VALUE::STRING) AS EXCLUSIONS
+FROM TABLE_EXCLUSIONS),
+
+TABLE_EXTRASS AS (SELECT ROW_ID, ORDER_ID, CUSTOMER_ID, PIZZA_ID,
+TRY_TO_NUMBER(VALUE::STRING) AS EXTRAS
+FROM TABLE_EXTRAS), 
+
+TABLE_EXCLUSS AS(
+SELECT E.ROW_ID, E.ORDER_ID, E.CUSTOMER_ID, E.PIZZA_ID,
+LISTAGG(TOPPING_NAME, ', ') 
+WITHIN GROUP (ORDER BY TOPPING_NAME) AS EXCLUSIONS
+FROM TABLE_EXCLUS E
+LEFT JOIN PIZZA_TOPPINGS T
+ON E.EXCLUSIONS = T.TOPPING_ID
+GROUP BY ROW_ID, ORDER_ID, CUSTOMER_ID, PIZZA_ID),
+
+TABLE_EXTR AS (SELECT ES.ROW_ID, ES.ORDER_ID, ES.CUSTOMER_ID, ES.PIZZA_ID,
+LISTAGG(TOPPING_NAME, ', ')
+WITHIN GROUP (ORDER BY TOPPING_NAME) AS EXTRAS
+FROM TABLE_EXTRASS ES
+LEFT JOIN PIZZA_TOPPINGS T
+ON ES.EXTRAS = T.TOPPING_ID
+GROUP BY ROW_ID, ORDER_ID, CUSTOMER_ID, ES.PIZZA_ID),
+
+TABLE_JOINE AS (
+SELECT EXC.ROW_ID, EXC.ORDER_ID, EXC.CUSTOMER_ID, EXC.EXCLUSIONS, EXC.PIZZA_ID, ER.EXTRAS
+FROM TABLE_EXCLUSS EXC
+LEFT JOIN TABLE_EXTR ER
+ON EXC.ROW_ID = ER.ROW_ID), 
+COMBINED AS(
+SELECT *, 
+CASE WHEN NULLIF(TRIM(EXCLUSIONS), '') IS NOT NULL THEN ' - Exclude ' || EXCLUSIONS ELSE '' END AS EXCLUDED,
+CASE WHEN NULLIF(TRIM(EXTRAS),'') IS NOT NULL THEN ' - Extra ' || EXTRAS ELSE '' END AS EXTRASSS
+FROM TABLE_JOINE J
+JOIN PIZZA_NAMES P
+ON J.PIZZA_ID = P.PIZZA_ID)
+SELECT ORDER_ID, CUSTOMER_ID, 
+CASE WHEN EXCLUDED IS NOT NULL AND EXTRASSS IS NOT NULL THEN CONCAT(PIZZA_NAME, EXCLUDED, EXTRASSS)
+WHEN EXCLUDED IS NOT NULL AND EXTRASSS IS NULL THEN CONCAT(PIZZA_NAME, EXCLUDED) 
+WHEN EXTRASSS IS NOT NULL AND EXCLUDED IS NULL THEN CONCAT(PIZZA_NAME, EXTRASSS) 
+ELSE PIZZA_NAME END AS ORDER_ITEM
+FROM COMBINED
+ORDER BY ROW_ID ASC;
+
+
+--D1
+WITH TABLE_NINE AS (SELECT ORDER_ID, CUSTOMER_ID, CASE WHEN PIZZA_ID = 1 THEN 12 ELSE 10 END AS PRICE
+FROM CUSTOMER_ORDERS), 
+
+TABLE_SIX AS (
+SELECT ORDER_ID, CUSTOMER_ID, SUM(PRICE) as PRICE
+FROM TABLE_NINE
+GROUP BY ORDER_ID, CUSTOMER_ID),
+
+TABLE_TEN AS(
+SELECT *
+FROM TABLE_SIX T
+JOIN RUNNER_ORDERS R
+ON T.ORDER_ID = R.ORDER_ID
+WHERE CANCELLATION NOT ILIKE '%cancel%'
+OR CANCELLATION IS NULL)
+
+SELECT CONCAT('$', SUM(PRICE)) AS TOTAL_REV
+FROM TABLE_TEN
+;
+
+--D2
+with DELIVERED as (select ORDER_ID
+from RUNNER_ORDERS
+where CANCELLATION not ilike '%cancel%'
+or CANCELLATION is NULL), 
+TABLE_BB AS 
+(SELECT ROW_NUMBER()OVER ( ORDER BY ORDER_ID, CUSTOMER_ID, PIZZA_ID) AS ROW_NUM,
+*
+FROM CUSTOMER_ORDERS),
+
+TABLE_CA AS (SELECT * 
+FROM TABLE_BB,
+LATERAL FLATTEN(INPUT => SPLIT(EXTRAS, ','),
+OUTER => TRUE ) AS EX),
+
+TABLE_CB AS(
+SELECT ROW_NUM, ORDER_ID, PIZZA_ID, TRY_TO_NUMBER(
+TRIM(VALUE, ' ')) AS EXTRA_NUM, CASE WHEN EXTRA_NUM IS NOT NULL THEN 1 ELSE 0 END AS EXTRA_FLAG
+FROM TABLE_CA),
+
+TABLE_CC AS(
+SELECT ROW_NUM, ORDER_ID, PIZZA_ID, CASE WHEN PIZZA_ID = 1 THEN 12 ELSE 10 END + SUM(EXTRA_FLAG) AS TOTAL_PRICE
+FROM TABLE_CB
+GROUP BY ROW_NUM, ORDER_ID, PIZZA_ID)
+
+SELECT C.ORDER_ID, CONCAT( '$',SUM(TOTAL_PRICE)) AS TOTAL
+FROM TABLE_CC C
+JOIN DELIVERED D 
+ON C.ORDER_ID = D.ORDER_ID
+GROUP BY C.ORDER_ID
+;
+
+
+--D5
+WITH TABLE_OX AS(
+SELECT ORDER_ID, RUNNER_ID, REPLACE(DISTANCE,'km', '')::NUMBER(10,2) AS DISTANCE_T
+FROM RUNNER_ORDERS
+WHERE CANCELLATION NOT ILIKE '%cancel%'
+OR CANCELLATION IS NULL),
+TABLE_LO AS (
+SELECT C.ORDER_ID, SUM(CASE WHEN PIZZA_ID = 1 THEN 12 ELSE 10 END) AS PRICE
+FROM CUSTOMER_ORDERS C
+JOIN RUNNER_ORDERS R
+ON C.ORDER_ID = R.ORDER_ID
+WHERE CANCELLATION NOT ILIKE '%CANCEL%'
+OR CANCELLATION IS NULL 
+GROUP BY C.ORDER_ID),
+TABLE_CA AS (
+SELECT RUNNER_ID, SUM(DISTANCE_T) * 0.3 AS TOTAL_PAY, SUM(PRICE) AS TOTAL_PRICE, TOTAL_PRICE - TOTAL_PAY AS TOTAL_RECIEVED
+FROM TABLE_OX X
+JOIN TABLE_LO L
+ON X.ORDER_ID = L.ORDER_ID
+GROUP BY RUNNER_ID)
+SELECT SUM(TOTAL_RECIEVED) AS FINAL_TOTAL
+FROM TABLE_CA
+;
+
